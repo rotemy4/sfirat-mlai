@@ -276,7 +276,7 @@ button.danger { width: 100%; background: #fff; color: #c00; border: 1px solid #f
   <!-- ══════════ מסך בחירת מחסן ══════════ -->
   <div class="screen active" id="screen-home">
     <div style="padding: 10px 0 20px">
-      <h1>ספירת מלאי <span style="font-size:11px;font-weight:400;color:#bbb">גרסה 01.11.26-ג</span></h1>
+      <h1>ספירת מלאי <span style="font-size:11px;font-weight:400;color:#bbb">גרסה 27.12.26</span></h1>
       <p class="sub">בחר מחסן פעיל או פתח מחסן חדש</p>
     </div>
 
@@ -299,6 +299,18 @@ button.danger { width: 100%; background: #fff; color: #c00; border: 1px solid #f
     </div>
 
     <!-- ייצוא כולל -->
+    <!-- גיבוי -->
+    <div class="card" style="margin-top:16px">
+      <h2 style="font-size:15px;margin-bottom:6px">💾 גיבוי ספירות</h2>
+      <p class="sub" style="margin-bottom:8px" id="backup-status">כל שינוי נשמר גם בגיבוי פנימי בדפדפן.</p>
+      <button class="action-btn" id="backup-link-btn" style="width:100%;padding:10px;margin-bottom:8px;display:none" onclick="linkBackupFile()">📁 בחר קובץ גיבוי במחשב (נשמר אוטומטית בכל שינוי)</button>
+      <div style="display:flex;gap:8px">
+        <button class="action-btn" style="flex:1;padding:10px" onclick="downloadBackup()">⬇ הורד קובץ גיבוי</button>
+        <button class="action-btn" style="flex:1;padding:10px" onclick="document.getElementById('restore-input').click()">⬆ שחזר מגיבוי</button>
+        <input type="file" id="restore-input" accept=".json,application/json" style="display:none" onchange="restoreBackup(this)"/>
+      </div>
+    </div>
+
     <div id="export-all-wrap" style="display:none;margin-top:16px">
       <button class="action-btn" style="width:100%;padding:11px" onclick="exportAll()">⬇ ייצוא כל המחסנים לאקסל אחד</button>
     </div>
@@ -498,19 +510,140 @@ function whEntries() { return wh() ? wh().entries : []; }
 // ══════════════════════════════════════════════════
 // שמירה / טעינה
 // ══════════════════════════════════════════════════
+function snapshot() {
+  return { app: 'sfirat-mlai', items, warehouses, warehouseNames, warehouseAssignments, savedAt: new Date().toISOString() };
+}
 function saveAll() {
+  const snap = snapshot();
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ items, warehouses, warehouseNames, warehouseAssignments, savedAt: new Date().toISOString() }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
     flashSaved();
   } catch(e) {}
+  backupToIdb(snap);
+  backupToFile(snap);
+}
+
+// ══════════════════════════════════════════════════
+// גיבוי: (1) עותק ב-IndexedDB, (2) קובץ מקומי במחשב (כרום/אדג׳ במחשב), (3) הורדה/שחזור ידני
+// ══════════════════════════════════════════════════
+let backupFileHandle = null;
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('sfirat_backup', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbGet(key) {
+  try { const db = await idb(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(key); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); }
+  catch(e) { return undefined; }
+}
+async function idbSet(key, val) {
+  try { const db = await idb(); await new Promise(res => { const t = db.transaction('kv','readwrite'); t.objectStore('kv').put(val, key); t.oncomplete = res; t.onerror = res; }); }
+  catch(e) {}
+}
+function backupToIdb(snap) { idbSet('snapshot', snap); }
+async function backupToFile(snap) {
+  if (!backupFileHandle) return;
+  try {
+    if ((await backupFileHandle.queryPermission({ mode: 'readwrite' })) !== 'granted') { setBackupStatus(); return; }
+    const w = await backupFileHandle.createWritable();
+    await w.write(JSON.stringify(snap, null, 1));
+    await w.close();
+    setBackupStatus('✓ נשמר לקובץ ' + backupFileHandle.name + ' בשעה ' + new Date().toLocaleTimeString('he-IL', {hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+  } catch(e) { setBackupStatus('⚠ השמירה לקובץ הגיבוי נכשלה — לחץ "בחר קובץ גיבוי" מחדש'); }
+}
+async function setBackupStatus(msg) {
+  const el = document.getElementById('backup-status'); if (!el) return;
+  if (msg) { el.textContent = msg; return; }
+  if (backupFileHandle) {
+    let perm = 'prompt';
+    try { perm = await backupFileHandle.queryPermission({ mode: 'readwrite' }); } catch(e) {}
+    el.textContent = perm === 'granted'
+      ? '✓ כל שינוי נשמר אוטומטית לקובץ ' + backupFileHandle.name
+      : '⚠ קובץ הגיבוי ' + backupFileHandle.name + ' ממתין לאישור — לחץ על הכפתור כדי לחדש את השמירה האוטומטית';
+  } else if ('showSaveFilePicker' in window) {
+    el.textContent = 'כל שינוי נשמר בגיבוי פנימי בדפדפן. מומלץ לבחור קובץ גיבוי במחשב לשמירה אוטומטית.';
+  } else {
+    el.textContent = 'כל שינוי נשמר בגיבוי פנימי בדפדפן. בטלפון אי אפשר לשמור לקובץ אוטומטית — מומלץ להוריד קובץ גיבוי בסוף כל ספירה.';
+  }
+}
+async function linkBackupFile() {
+  try {
+    if (backupFileHandle && (await backupFileHandle.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+      if ((await backupFileHandle.requestPermission({ mode: 'readwrite' })) === 'granted') { await backupToFile(snapshot()); return; }
+    }
+    backupFileHandle = await window.showSaveFilePicker({
+      suggestedName: 'גיבוי_ספירת_מלאי.json',
+      types: [{ description: 'גיבוי ספירת מלאי', accept: { 'application/json': ['.json'] } }]
+    });
+    await idbSet('fileHandle', backupFileHandle);
+    await backupToFile(snapshot());
+    showToast('קובץ הגיבוי חובר ✓');
+  } catch(e) { if (e && e.name !== 'AbortError') alert('לא ניתן לחבר קובץ גיבוי: ' + e.message); }
+}
+function downloadBackup() {
+  const blob = new Blob([JSON.stringify(snapshot(), null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  const d = new Date();
+  a.href = URL.createObjectURL(blob);
+  a.download = 'גיבוי_ספירת_מלאי_' + d.toLocaleDateString('he-IL').replace(/\//g,'-') + '_' + d.getHours() + '-' + String(d.getMinutes()).padStart(2,'0') + '.json';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 5000);
+  showToast('קובץ גיבוי הורד ✓');
+}
+function applySnapshot(data) {
+  items = data.items || [];
+  warehouses = data.warehouses || {};
+  warehouseNames = data.warehouseNames || [];
+  warehouseAssignments = data.warehouseAssignments || [];
+}
+function restoreBackup(input) {
+  const file = input.files[0]; input.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (!data || data.app !== 'sfirat-mlai' || typeof data.warehouses !== 'object') throw new Error('זה לא קובץ גיבוי של האפליקציה');
+      const n = Object.values(data.warehouses).reduce((s, w) => s + (w.entries || []).length, 0);
+      if (!confirm('לשחזר מהגיבוי מתאריך ' + new Date(data.savedAt).toLocaleString('he-IL') + '?\n' + Object.keys(data.warehouses).length + ' מחסנים, ' + n + ' ספירות.\nהנתונים הנוכחיים במכשיר יוחלפו.')) return;
+      applySnapshot(data); currentWhId = null;
+      saveAll(); loadAll(); renderHomeWarehouseCards();
+      showToast('השחזור הושלם ✓');
+    } catch(e) { alert('שחזור נכשל: ' + e.message); }
+  };
+  reader.readAsText(file);
+}
+async function initBackup() {
+  if ('showSaveFilePicker' in window) document.getElementById('backup-link-btn').style.display = 'block';
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e) {}
+  const h = await idbGet('fileHandle');
+  if (h) backupFileHandle = h;
+  // אם נתוני הדפדפן הרגילים נמחקו אבל הגיבוי הפנימי קיים — שחזור אוטומטי
+  if (!localStorage.getItem(STORAGE_KEY)) {
+    const snap = await idbGet('snapshot');
+    if (snap && snap.warehouses && Object.keys(snap.warehouses).length) {
+      applySnapshot(snap);
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snap)); } catch(e) {}
+      loadAll(); renderHomeWarehouseCards();
+      showToast('הספירות שוחזרו מהגיבוי הפנימי ✓');
+    }
+  }
+  setBackupStatus();
 }
 let saveTimer = null;
 function scheduleSave() {
   const el = document.getElementById('save-status');
   if (el) { el.textContent = 'שומר...'; el.style.color = '#aaa'; }
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveAll, 800);
+  saveTimer = setTimeout(() => { saveTimer = null; saveAll(); }, 800);
 }
+// שמירה מיידית אם סוגרים/ממזערים את הדף לפני שהשמירה המושהית רצה
+function flushPendingSave() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; saveAll(); } }
+window.addEventListener('pagehide', flushPendingSave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPendingSave(); });
 function flashSaved() {
   const el = document.getElementById('save-status');
   if (!el) return;
@@ -642,10 +775,20 @@ function confirmNewWarehouse() {
   enterWarehouse(id);
 }
 
+// סיסמה למחיקת מחסן שלם — רק כדי למנוע מחיקה בטעות, לא אבטחה
+const DELETE_PASSWORD = '1234';
+function askDeletePassword() {
+  const v = prompt('לאישור המחיקה הקלד את הסיסמה: ' + DELETE_PASSWORD);
+  if (v === null) return false;
+  if (v.trim() !== DELETE_PASSWORD) { alert('סיסמה שגויה — המחיקה בוטלה'); return false; }
+  return true;
+}
+
 function deleteWarehouse(ev, id) {
   ev.stopPropagation();
   const w = warehouses[id];
   if (!confirm('למחוק את מחסן "' + w.name + '" וכל ' + w.entries.length + ' ספירותיו?')) return;
+  if (!askDeletePassword()) return;
   if (currentWhId === id) currentWhId = null;
   delete warehouses[id];
   saveAll();
@@ -1233,6 +1376,7 @@ function exportAll(){
 
 function clearCurrentWarehouse(){
   if(!confirm('למחוק את כל ספירות מחסן "'+wh().name+'"?\nפעולה זו לא ניתנת לביטול.')) return;
+  if(!askDeletePassword()) return;
   wh().entries=[];
   saveAll(); updateMainMenu();
   showScreen('screen-main');
@@ -1740,6 +1884,7 @@ function handleScanForFill(parsed) {
 // ══════════════════════════════════════════════════
 loadAll();
 renderHomeWarehouseCards();
+initBackup();
 </script>
 </body>
 </html>
