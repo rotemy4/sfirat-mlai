@@ -159,9 +159,10 @@ button.danger { width: 100%; background: #fff; color: #c00; border: 1px solid #f
 .stat-val { font-size: 22px; font-weight: 700; color: #111; }
 .stat-lbl { font-size: 11px; color: #888; margin-top: 2px; }
 .no-items { text-align: center; color: #aaa; font-size: 14px; padding: 28px 0; }
-.file-drop { border: 2px dashed #ccc; border-radius: 10px; padding: 18px; text-align: center; cursor: pointer; margin-bottom: 8px; }
+.file-drop { display: block; border: 2px dashed #ccc; border-radius: 10px; padding: 18px; text-align: center; cursor: pointer; margin-bottom: 8px; }
 .file-drop:hover { border-color: #888; }
-.file-drop input { display: none; }
+/* באייפון (ספארי) input מוסתר ב-display:none לא תמיד נפתח — מסתירים ויזואלית בלבד ומפעילים דרך <label> */
+.visually-hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 .demo-btn { background: none; border: none; color: #888; font-size: 12px; cursor: pointer; text-decoration: underline; display: block; margin: 0 auto 8px; }
 .error-msg { color: #c00; font-size: 13px; margin: 6px 0; }
 .success-msg { color: #0a6640; font-size: 13px; background: #d1f0e0; border-radius: 8px; padding: 10px 14px; margin-top: 10px; }
@@ -276,7 +277,7 @@ button.danger { width: 100%; background: #fff; color: #c00; border: 1px solid #f
   <!-- ══════════ מסך בחירת מחסן ══════════ -->
   <div class="screen active" id="screen-home">
     <div style="padding: 10px 0 20px">
-      <h1>ספירת מלאי <span style="font-size:11px;font-weight:400;color:#bbb">גרסה 27.12.26</span></h1>
+      <h1>ספירת מלאי <span style="font-size:11px;font-weight:400;color:#bbb">גרסה 28.12.26</span></h1>
       <p class="sub">בחר מחסן פעיל או פתח מחסן חדש</p>
     </div>
 
@@ -284,11 +285,11 @@ button.danger { width: 100%; background: #fff; color: #c00; border: 1px solid #f
     <div class="card" id="items-file-card">
       <h2 style="font-size:15px;margin-bottom:6px">📂 קובץ פריטים ומחסנים</h2>
       <p class="sub" style="margin-bottom:8px">גיליון 1 — <b>פריטים</b>: מק"ט, תיאור, יחידת מידה, מנוהל אצווה (כן/ריק)<br>גיליון 2 — <b>מחסנים</b>: קוד מחסן, תיאור<br>גיליון 3 — <b>שיוכים</b>: קוד מחסן, מק"ט, קבוצת איחסון (אופציונלי)</p>
-      <div class="file-drop" onclick="document.getElementById('file-input').click()">
+      <label class="file-drop" for="file-input">
         <div style="font-size:26px;margin-bottom:4px">📂</div>
         <div style="font-size:13px;color:#888" id="file-drop-text">לחץ להעלאת קובץ<br><small>.xlsx / .xls / .csv</small></div>
-        <input type="file" id="file-input" accept=".xlsx,.xls,.csv"/>
-      </div>
+      </label>
+      <input type="file" id="file-input" class="visually-hidden-file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"/>
       <div class="error-msg" id="file-error" style="display:none"></div>
       <button class="demo-btn" onclick="loadDemoData()">או טען נתוני דמו</button>
     </div>
@@ -306,8 +307,8 @@ button.danger { width: 100%; background: #fff; color: #c00; border: 1px solid #f
       <button class="action-btn" id="backup-link-btn" style="width:100%;padding:10px;margin-bottom:8px;display:none" onclick="linkBackupFile()">📁 בחר קובץ גיבוי במחשב (נשמר אוטומטית בכל שינוי)</button>
       <div style="display:flex;gap:8px">
         <button class="action-btn" style="flex:1;padding:10px" onclick="downloadBackup()">⬇ הורד קובץ גיבוי</button>
-        <button class="action-btn" style="flex:1;padding:10px" onclick="document.getElementById('restore-input').click()">⬆ שחזר מגיבוי</button>
-        <input type="file" id="restore-input" accept=".json,application/json" style="display:none" onchange="restoreBackup(this)"/>
+        <label class="action-btn" for="restore-input" style="flex:1;padding:10px;text-align:center;font-family:Arial,sans-serif">⬆ שחזר מגיבוי</label>
+        <input type="file" id="restore-input" class="visually-hidden-file" accept=".json,application/json,text/plain" onchange="restoreBackup(this)"/>
       </div>
     </div>
 
@@ -828,6 +829,7 @@ function loadDemoData() {
 }
 document.getElementById('file-input').addEventListener('change', function(e) {
   const file = e.target.files[0]; if (!file) return;
+  e.target.value = ''; // מאפשר לבחור שוב את אותו קובץ
   const reader = new FileReader();
   reader.onload = function(ev) {
     try {
